@@ -1,3 +1,5 @@
+!!!a Este é um documento descritivo dos passos para a resolução do desafio proposto pelo processo seletivo de estágio da Natter.
+
 # 1. IMPLEMENTAÇÃO E CAPTURA DE DADOS
 ## 1.1 ENTENDENDO O CONTEXO
 Primeiramente, abri o link fonte, pesquisei e li sobre o que se tratavam os dados para entender o problema do desafio.
@@ -19,3 +21,5 @@ O script foi executado com sucesso, enviando os dados para o bucket S3.
 
 Antes de iniciar a implementação do terceiro script, eu nunca havia utilizado o DuckDB, então realizei pesquisas sobre sua funcionalidade, vantagens e desvantagens e aplicabilidade. 
 Após entender o uso, foi feito o código para ler os dados do S3, filtrar e tratar as operações de soja, milho e algodão.
+
+### Tratamentos aplicados:

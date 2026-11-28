@@ -44,10 +44,10 @@ def main() -> None:
     
     s3 = sessao.client("s3")
 
-    # shortcut: reenvia todos os CSVs sem checar HeadObject, evita depender de permissão s3:ListBucket/s3:GetObject
+
     falhas = []
     for i, (caminho, destino) in enumerate(arquivos, 1):
-        # Trava de segurança: garante escrita exclusiva dentro do prefixo configurado
+        
         assert destino.startswith(f"{prefixo_base}/"), f"Prefixo inválido: {destino}"
         print(f"[{i}/{len(arquivos)}] Enviando {caminho.name} -> s3://{bucket}/{destino}")
         try:

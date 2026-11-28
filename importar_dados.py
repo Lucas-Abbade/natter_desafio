@@ -1,14 +1,26 @@
+from functools import cache
 from pathlib import Path
 import shutil
-import subprocess
+import ssl
 import sys
+import urllib.error
+import urllib.request
 
 BASE_MUN = "https://balanca.mdic.gov.br/balanca/bd/comexstat-bd/mun"
 BASE_TABELAS = "https://balanca.mdic.gov.br/balanca/bd/tabelas"
+CA_INTERMEDIARIA_MDIC = "https://secure.globalsign.com/cacert/acserproar46ovtlsca2025.crt"
 ANOS = range(2010, 2027)
 TABELAS_AUX = ("NCM_SH.csv", "PAIS.csv", "UF_MUN.csv")
 DESTINO = Path(__file__).resolve().parent / "dados"
-CURL = shutil.which("curl.exe") or shutil.which("curl")
+
+
+@cache
+def contexto_ssl() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    # O servidor do MDIC omite o certificado intermediário SERPRO/GlobalSign no handshake TLS.
+    with urllib.request.urlopen(CA_INTERMEDIARIA_MDIC, context=ctx, timeout=15) as resp:
+        ctx.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(resp.read()))
+    return ctx
 
 
 def listar_arquivos() -> list[tuple[str, str]]:
@@ -25,16 +37,12 @@ def baixar(url: str, destino: Path) -> None:
     if destino.exists() and destino.stat().st_size > 0:  # pula o download se o arquivo já existe
         print(f"[PULADO] {destino.name} já existe.")
         return
-    if not CURL:
-        raise RuntimeError("curl não encontrado no sistema")
 
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     tmp = destino.with_suffix(destino.suffix + ".part")
     try:
-        # Usa o curl nativo do Windows (Schannel) para validar a cadeia SSL ICP-Brasil do MDIC.
-        subprocess.run(
-            [CURL, "-fsSL", "--retry", "3", "--connect-timeout", "30", "-A", "Mozilla/5.0", "-o", str(tmp), url],
-            check=True,
-        )
+        with urllib.request.urlopen(req, context=contexto_ssl(), timeout=120) as resp, tmp.open("wb") as out:
+            shutil.copyfileobj(resp, out, length=1024 * 1024)
         if tmp.stat().st_size == 0:
             raise ValueError("arquivo vazio recebido")
         tmp.replace(destino)
@@ -54,7 +62,7 @@ def main() -> None:
         print(f"[{i}/{len(arquivos)}] Baixando {nome}...")
         try:
             baixar(url, DESTINO / nome)
-        except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError) as exc:
+        except (urllib.error.URLError, ssl.SSLError, OSError, ValueError) as exc:
             print(f"[ERRO] {nome}: {exc}", file=sys.stderr)
             falhas.append(nome)
 

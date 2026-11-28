@@ -1,4 +1,4 @@
-!!!a Este é um documento descritivo dos passos para a resolução do desafio proposto pelo processo seletivo de estágio da Natter.
+!!! Este é um documento descritivo dos passos para a resolução do desafio proposto pelo processo seletivo de estágio da Natter.
 
 # 1. IMPLEMENTAÇÃO E CAPTURA DE DADOS
 ## 1.1 ENTENDENDO O CONTEXO
@@ -23,3 +23,16 @@ Antes de iniciar a implementação do terceiro script, eu nunca havia utilizado 
 Após entender o uso, foi feito o código para ler os dados do S3, filtrar e tratar as operações de soja, milho e algodão.
 
 ### Tratamentos aplicados:
+1- Leitura das colunas como varchar para não perder zeros a esquerda.
+2- Junção dos arquivos EXP e IMP em apenas uma estrutura.
+3- Filtro pelo SH4 de milho, soja e algodão.
+4- Deduplicação de SH4 (SELECT DISTINCT).
+5- Remoção de espaços em branco em codigos e textos (TRIM).
+6- Conversão de dados para inteiros (CO_ANO, CO_MES, KG_LIQUIDO e VL_FOB).
+7- Criação de colunas derivadas:
+    -> data_ref: gera uma coluna (DATE) que pode ser usada para gráficos.
+    -> produto: traduz os codigos dos produtos filtrados para identificação.
+    -> toneladas: converte KG_LIQUIDO para toneladas.
+
+8- Remoção de zeros invalidos (registros sem valor: VL_FOB <= 0 ou com peso arredondado para 0kg).
+9- Validação após os tratamentos em operacoes_agro (total maior que zero, nenhum municipio ou pais ficaram nulos apos o cruzamento e vazamento de codigo fora do filtro)

@@ -35,4 +35,21 @@ Após entender o uso, foi feito o código para ler os dados do S3, filtrar e tra
     -> toneladas: converte KG_LIQUIDO para toneladas.
 
 8- Remoção de zeros invalidos (registros sem valor: VL_FOB <= 0 ou com peso arredondado para 0kg).
-9- Validação após os tratamentos em operacoes_agro (total maior que zero, nenhum municipio ou pais ficaram nulos apos o cruzamento e vazamento de codigo fora do filtro)
+9- Validação após os tratamentos em operacoes_agro (total maior que zero, nenhum municipio ou pais ficaram nulos apos o cruzamento e vazamento de codigo fora do filtro).
+
+## 3.2 MODELAGEM E CARGA NO POSTGRESQL
+
+Para a etapa do banco relacional, instalei e configurei o PostgreSQL localmente no Windows, mantendo os dados de conexão (host, porta, banco, usuário e senha) salvos no arquivo .env. Em seguida, implementei o script `carregar_postgres.py` utilizando SQLAlchemy para criar a estrutura das tabelas, fazer a inserção em lotes e rodar consultas de validação.
+
+Os dados tratados foram organizados em um modelo estrela (fatos e dimensões):
+
+### Estrutura das tabelas e tipos de dados:
+1- Dimensões (`dim_ncm`, `dim_municipios` e `dim_paises`): armazenam os cadastros de referência sem repetição. Na `dim_ncm`, a chave primária usada foi o código `co_sh4` (4 dígitos), pois é a granularidade máxima de produto disponível na base detalhada por município. Todos os códigos identificadores (`co_sh4`, `co_mun`, `co_pais`) foram definidos como `VARCHAR` para preservar zeros à esquerda.
+2- Fatos (`fato_exportacoes` e `fato_importacoes`): armazenam as operações separadas por fluxo, relacionando cada registro às três dimensões por chaves estrangeiras (`FOREIGN KEY`).
+    -> `ano` e `mes`: definidos como `SMALLINT` e `data_ref` como `DATE`.
+    -> `kg_liquido` e `vl_fob_usd`: definidos como `BIGINT` (64 bits) para evitar estouro numérico nas somas agregadas e erros de arredondamento.
+    -> Chave primária composta por `(ano, mes, co_sh4, co_mun, co_pais)`, que identifica cada operação de forma única.
+
+### Consistência e comportamento em reexecuções:
+1- Consistência dos dados: as tabelas possuem restrições `NOT NULL`, chaves estrangeiras obrigatórias (impedindo operações sem produto, município ou país cadastrado) e travas `CHECK` (`ano >= 2010`, `mes` entre 1 e 12, `kg_liquido > 0` e `vl_fob_usd > 0`). Toda a carga roda dentro de uma única transação (fazendo rollback automático em caso de erro) e, ao final, consultas via SQLAlchemy conferem se a contagem de linhas e as somas de peso e valor FOB no PostgreSQL batem exatamente com os totais do DuckDB.
+2- Comportamento em reexecuções: a inserção utiliza `UPSERT` (`INSERT ... ON CONFLICT DO UPDATE`). Caso o script seja executado novamente, a estrutura existente é mantida (`create_all`) e nenhuma linha é duplicada: registros com a mesma chave primária têm seus valores atualizados (cobrindo eventuais retificações do MDIC) e apenas operações novas são inseridas.

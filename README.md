@@ -1,55 +1,115 @@
-!!! Este é um documento descritivo dos passos para a resolução do desafio proposto pelo processo seletivo de estágio da Natter.
+Este documento descreve a resolução do desafio técnico do processo seletivo de estágio da Natter e traz as instruções para replicação.
+# COMO REPLICAR O PROJETO
 
-# 1. IMPLEMENTAÇÃO E CAPTURA DE DADOS
-## 1.1 ENTENDENDO O CONTEXO
-Primeiramente, abri o link fonte, pesquisei e li sobre o que se tratavam os dados para entender o problema do desafio.
-Busquei entender a diferença entre as bases de dados (detalhada por município e por NCM) e entender sobre os dados mestres e para que eles seriam úteis.
+## 1. Pré-requisitos e Instalação
+- **Python 3.11+** e **PostgreSQL** instalado e em execução.
+- Crie e ative um ambiente virtual na pasta do projeto e instale as dependências:
 
-## 1.2 IMPLEMENTAÇÃO PARA DOWNLOAD
-Foi feita a implementação do script em python para automatizar o download dos arquivos CSV. O script faz o download apenas dos dados detalhados por município, filtrando no intervalo dos anos de 2010 até os dados mais recentes.
-Inicialmente o arquivo foi feito pensando em fazer o download dos arquivos em um diretório do Windows (sistema operacional da minha maquina pessoal). Porém, foram feitas alterações para o script possibilitar o download automático em outros sitemas (Linux e macOS).
-O código possui retry para tentar executar o download novamente em caso de oscilação de rede ou arquivos com download incompleto e verificação de arquivos duplicados (caso o arquivo a ser baixado ja exista no diretório \dados, o download é pulado).
+**Windows (PowerShell):**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
 
-# 2. ENVIO DOS ARQUIVOS BRUTOS PARA O BUCKET
+**Linux / macOS:**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-Foi feita a implementação de um segundo arquivo para enviar os dados baixados localmente para o bucket fornecido no desafio. Durante a criação desse script, foi adicionada as boas práticas de usar um ambiente virtual para não expor as chaves da AWS fornecidas (credenciais salvas em um arquivo .env, presente no .gitignore). 
-O script foi executado com sucesso, enviando os dados para o bucket S3.
+### Principais dependências (`requirements.txt`):
+- `boto3`: envio dos arquivos CSV brutos para o Amazon S3.
+- `duckdb`: leitura direta do S3 (`httpfs`), filtragem e tratamento analítico dos dados.
+- `SQLAlchemy` e `psycopg[binary]`: modelagem relacional, carga via `UPSERT` e consultas parametrizadas no PostgreSQL.
+- `python-dotenv`: leitura segura de variáveis de ambiente a partir do arquivo `.env`.
+- `streamlit`, `plotly` e `pandas`: construção do painel interativo e dos gráficos.
 
-# 3. TRATAMENTO E BANCO RELACIONAL
+## 2. Configuração da AWS e do PostgreSQL (`.env`)
+1. No PostgreSQL, crie previamente um banco de dados vazio (as tabelas serão criadas automaticamente pelo script de carga):
+```sql
+CREATE DATABASE comex_agro;
+```
+2. Crie um arquivo `.env` na raiz do projeto (ele já está listado no `.gitignore` para não expor credenciais) seguindo o modelo abaixo:
+```ini
+# Credenciais e destino AWS S3
+AWS_ACCESS_KEY_ID=sua_access_key
+AWS_SECRET_ACCESS_KEY=sua_secret_key
+AWS_SESSION_TOKEN=                  # opcional (apenas para credenciais temporárias)
+AWS_DEFAULT_REGION=us-east-1
+AWS_S3_BUCKET=nome-do-bucket
+AWS_S3_PREFIX=seu-prefixo/comex
 
-## 3.1 SCRIPT DE LEITURA E DUCKDB
+# Conexão PostgreSQL
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_DB=comex_agro
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=sua_senha
+```
 
-Antes de iniciar a implementação do terceiro script, eu nunca havia utilizado o DuckDB, então realizei pesquisas sobre sua funcionalidade, vantagens e desvantagens e aplicabilidade. 
-Após entender o uso, foi feito o código para ler os dados do S3, filtrar e tratar as operações de soja, milho e algodão.
+## 3. Ordem de Execução dos Scripts
+Execute os scripts na sequência abaixo a partir da raiz do projeto:
+
+```bash
+# 1. Baixa os CSV por município
+python importar_dados.py
+
+# 2. Envia os arquivos de ./dados para o bucket
+python enviar_s3.py
+
+# 3. Le os dados direto do S3 via DuckDB, aplica os tratamentos e gera ./dados/comex_agro.duckdb
+python processar_dados.py
+
+# 4. Cria o esquema no PostgreSQL e carrega os dados
+python carregar_postgres.py
+
+# 5. Inicia a aplicação interativa no navegador
+streamlit run app.py
+```
+> **Observação:** mantenha a pasta `dados/` gerada no passo 1 até concluir o passo 4, pois `carregar_postgres.py` utiliza tanto o arquivo `dados/comex_agro.duckdb` quanto os CSVs mestres (`NCM_SH.csv`, `PAIS.csv` e `UF_MUN.csv`) para popular as dimensões completas.
+
+---
+
+# DESCRIÇÃO DAS ETAPAS E DECISÕES TÉCNICAS
+
+## 1. Captura de Dados (`importar_dados.py`)
+Primeiramente, estudei a fonte do Comex Stat (MDIC) para entender a diferença entre as bases (detalhada por município vs. por NCM) e o papel das tabelas auxiliares.
+
+Implementei o script `importar_dados.py` para automatizar o download apenas da base detalhada por município (de 2010 até o ano mais recente) e dos cadastros mestres, funcionando em Windows, Linux e macOS. O script trata o certificado intermediário exigido pelo servidor do MDIC, grava em arquivo temporário `.part` para evitar arquivos corrompidos em oscilações de rede e pula arquivos já existentes em `dados/`.
+
+## 2. Envio dos Arquivos Brutos para o S3 (`enviar_s3.py`)
+Implementei o script `enviar_s3.py` para organizar e enviar os CSVs locais para o bucket S3 nas pastas `exportacoes/`, `importacoes/` e `dados_mestres/`, lendo as chaves da AWS via `.env` (ignorado pelo Git).
+
+## 3. Tratamento com DuckDB (`processar_dados.py`)
+Utilizei o DuckDB para ler os CSVs diretamente do S3 e consolidar apenas as operações de **soja (`1201`), milho (`1005`) e algodão (`5201`)** na tabela local `operacoes_agro`.
 
 ### Tratamentos aplicados:
-1- Leitura das colunas como varchar para não perder zeros a esquerda.
-2- Junção dos arquivos EXP e IMP em apenas uma estrutura.
-3- Filtro pelo SH4 de milho, soja e algodão.
-4- Deduplicação de SH4 (SELECT DISTINCT).
-5- Remoção de espaços em branco em codigos e textos (TRIM).
-6- Conversão de dados para inteiros (CO_ANO, CO_MES, KG_LIQUIDO e VL_FOB).
-7- Criação de colunas derivadas:
-    -> data_ref: gera uma coluna (DATE) que pode ser usada para gráficos.
-    -> produto: traduz os codigos dos produtos filtrados para identificação.
-    -> toneladas: converte KG_LIQUIDO para toneladas.
+1. Leitura inicial como `VARCHAR` para preservar zeros à esquerda nos códigos.
+2. União dos arquivos de exportação (`EXP`) e importação (`IMP`) e filtro pelos códigos SH4 alvo.
+3. Deduplicação da tabela de SH4 (`SELECT DISTINCT`) e limpeza de espaços (`TRIM`).
+4. Conversão explícita de tipos (`ano`, `mes`, `kg_liquido` e `vl_fob_usd`) e criação das colunas derivadas `data_ref` (`DATE`), `produto` e `toneladas`.
+5. Remoção de registros inválidos (`vl_fob_usd <= 0` ou `kg_liquido <= 0`) e validação final garantindo ausência de códigos fora do escopo ou chaves órfãs.
 
-8- Remoção de zeros invalidos (registros sem valor: VL_FOB <= 0 ou com peso arredondado para 0kg).
-9- Validação após os tratamentos em operacoes_agro (total maior que zero, nenhum municipio ou pais ficaram nulos apos o cruzamento e vazamento de codigo fora do filtro).
+## 4. Modelagem Estrela e Carga no PostgreSQL (`carregar_postgres.py`)
+Adotei o **esquema estrela** para separar os eventos transacionais (fatos) dos cadastros descritivos (dimensões), evitando redundância de texto e acelerando agregações analíticas.
 
-## 3.2 MODELAGEM E CARGA NO POSTGRESQL
+### Decisões de modelagem:
+1. **Dimensões (`dim_ncm`, `dim_municipios` e `dim_paises`)**: armazenam os cadastros únicos. Na `dim_ncm`, a chave primária é `co_sh4` (4 dígitos), que é a granularidade máxima de produto na base municipal do MDIC. Códigos identificadores (`co_sh4`, `co_mun`, `co_pais`) usam `VARCHAR` para preservar zeros à esquerda.
+2. **Fatos separadas por fluxo (`fato_exportacoes` e `fato_importacoes`)**: mantêm exportações e importações isoladas semanticamente e com tabelas/índices menores nas consultas por fluxo, podendo ser combinadas via `UNION ALL` quando necessário.
+   - `ano` e `mes` como `SMALLINT`, e `data_ref` como `DATE`.
+   - `kg_liquido` e `vl_fob_usd` como `BIGINT` (64 bits) para evitar estouro numérico em somas bilionárias e erros de ponto flutuante.
+   - Chave primária composta `(ano, mes, co_sh4, co_mun, co_pais)` identificando cada agregação mensal de forma única.
+   - Índices secundários em `data_ref`, `co_sh4`, `co_mun` e `co_pais` voltados à performance dos filtros do painel.
+3. **Consistência e reexecução idempotente (`UPSERT`)**:
+   - Chaves estrangeiras obrigatórias (`NOT NULL` + `FOREIGN KEY`) e restrições `CHECK` (`ano >= 2010`, `mes` entre 1 e 12, `kg_liquido > 0`, `vl_fob_usd > 0`).
+   - Carga em lotes dentro de uma única transação usando `INSERT ... ON CONFLICT DO UPDATE`, permitindo reexecutar o script sem duplicar linhas e atualizando eventuais retificações do MDIC. Ao final, uma consulta confere se contagens e somas no PostgreSQL batem exatamente com o DuckDB.
 
-Para a etapa do banco relacional, instalei e configurei o PostgreSQL localmente no Windows, mantendo os dados de conexão (host, porta, banco, usuário e senha) salvos no arquivo .env. Em seguida, implementei o script `carregar_postgres.py` utilizando SQLAlchemy para criar a estrutura das tabelas, fazer a inserção em lotes e rodar consultas de validação.
-
-Os dados tratados foram organizados em um modelo estrela (fatos e dimensões):
-
-### Estrutura das tabelas e tipos de dados:
-1- Dimensões (`dim_ncm`, `dim_municipios` e `dim_paises`): armazenam os cadastros de referência sem repetição. Na `dim_ncm`, a chave primária usada foi o código `co_sh4` (4 dígitos), pois é a granularidade máxima de produto disponível na base detalhada por município. Todos os códigos identificadores (`co_sh4`, `co_mun`, `co_pais`) foram definidos como `VARCHAR` para preservar zeros à esquerda.
-2- Fatos (`fato_exportacoes` e `fato_importacoes`): armazenam as operações separadas por fluxo, relacionando cada registro às três dimensões por chaves estrangeiras (`FOREIGN KEY`).
-    -> `ano` e `mes`: definidos como `SMALLINT` e `data_ref` como `DATE`.
-    -> `kg_liquido` e `vl_fob_usd`: definidos como `BIGINT` (64 bits) para evitar estouro numérico nas somas agregadas e erros de arredondamento.
-    -> Chave primária composta por `(ano, mes, co_sh4, co_mun, co_pais)`, que identifica cada operação de forma única.
-
-### Consistência e comportamento em reexecuções:
-1- Consistência dos dados: as tabelas possuem restrições `NOT NULL`, chaves estrangeiras obrigatórias (impedindo operações sem produto, município ou país cadastrado) e travas `CHECK` (`ano >= 2010`, `mes` entre 1 e 12, `kg_liquido > 0` e `vl_fob_usd > 0`). Toda a carga roda dentro de uma única transação (fazendo rollback automático em caso de erro) e, ao final, consultas via SQLAlchemy conferem se a contagem de linhas e as somas de peso e valor FOB no PostgreSQL batem exatamente com os totais do DuckDB.
-2- Comportamento em reexecuções: a inserção utiliza `UPSERT` (`INSERT ... ON CONFLICT DO UPDATE`). Caso o script seja executado novamente, a estrutura existente é mantida (`create_all`) e nenhuma linha é duplicada: registros com a mesma chave primária têm seus valores atualizados (cobrindo eventuais retificações do MDIC) e apenas operações novas são inseridas.
+## 5. Aplicação Interativa em Streamlit (`consultas.py` e `app.py`)
+O painel consulta diretamente o PostgreSQL com SQL parametrizado e cache (`@st.cache_resource` e `@st.cache_data`), trazendo filtros globais (período, meses, modo YTD para comparar anos parciais no mesmo intervalo, produto, fluxo, UF e país), KPIs executivos e cinco abas:
+1. **Visão Geral & Evolução**: série anual por produto, decomposição volume (t) × preço médio ponderado (`US$/t`) e mix da pauta.
+2. **Exportação × Importação**: comparativo direto (com opção de escala logarítmica), zoom nas importações e saldo comercial (`EXP − IMP`).
+3. **Países & Geografia**: mapa-múndi coroplético (ISO-3), Top N países, curva de Pareto (80%) e índice de concentração **HHI**.
+4. **Estados & Municípios**: Top N municípios e UFs, treemap `UF → Município`, evolução das principais UFs e matriz `UF × País`.
+5. **Sazonalidade, Crescimento & Explorador**: mapa de calor `Ano × Mês`, curva sazonal por cultura, taxa de crescimento (**CAGR**) e explorador detalhado com filtro de outliers de preço e exportação CSV.
